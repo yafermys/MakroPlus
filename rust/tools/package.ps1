@@ -54,7 +54,10 @@ if (Test-Path $liteDir) { Remove-Item $liteDir -Recurse -Force }
 New-Item -ItemType Directory -Force $liteDir | Out-Null
 Get-ChildItem $out | Where-Object { $_.Name -ne 'runtime' } | Copy-Item -Destination $liteDir -Recurse
 Compress-Archive -Path (Join-Path $liteDir '*') -DestinationPath $lite -CompressionLevel Optimal
-foreach ($z in $full, $lite) {
+# The same exe under a Setup name opens the installer: install or portable copy.
+$setup = Join-Path $upload 'MakroPlus-Setup.exe'
+Copy-Item $Exe $setup -Force
+foreach ($z in $full, $lite, $setup) {
     $hash = (Get-FileHash $z -Algorithm SHA256).Hash.ToLower()
     Set-Content -Path "$z.sha256" -Value "$hash  $(Split-Path $z -Leaf)" -Encoding ASCII -NoNewline
     "{0} ({1:N1} MB) sha256={2}" -f (Split-Path $z -Leaf), ((Get-Item $z).Length / 1MB), $hash

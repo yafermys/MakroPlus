@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.1 - 2026-11-30
+
+- Windows: `MakroPlus-Setup.exe` lets you choose an installation (Start menu and Settings › Apps › Installed apps, uninstallable there) or a portable copy in a folder of your choice. The ZIPs remain available.
+
 ## 3.1.0 - 2026-11-30
 
 - Text expansion with per-app abbreviations.

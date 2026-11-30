@@ -19,6 +19,8 @@ mod platform;
 mod risk;
 mod rules;
 mod scheduler;
+#[cfg(windows)]
+mod setup;
 mod storage;
 mod system_actions;
 mod templates;
@@ -205,6 +207,12 @@ fn main() {
     diagnostics::install_panic_hook();
     let args: Vec<String> = std::env::args().collect();
     let has = |a: &str| args.iter().any(|x| x == a);
+    // MakroPlus-Setup.exe: choose installation or portable copy.
+    #[cfg(windows)]
+    if setup::requested(&args) {
+        setup::run(load_icon());
+        return;
+    }
     if has("--uninstall") {
         std::process::exit(installer::uninstall(has("--quiet")));
     }

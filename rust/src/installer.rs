@@ -28,7 +28,7 @@ fn start_menu() -> PathBuf {
     PathBuf::from(std::env::var("APPDATA").unwrap_or_default()).join(r"Microsoft\Windows\Start Menu\Programs").join("Makro+.lnk")
 }
 
-fn desktop() -> PathBuf {
+pub(crate) fn desktop() -> PathBuf {
     PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default()).join("Desktop").join("Makro+.lnk")
 }
 
@@ -36,7 +36,7 @@ fn ps_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
 
-fn create_shortcut(lnk: &Path, target: &Path) -> Result<(), String> {
+pub(crate) fn create_shortcut(lnk: &Path, target: &Path) -> Result<(), String> {
     let dir = target.parent().unwrap_or(Path::new("."));
     let script = format!(
         "$s=(New-Object -ComObject WScript.Shell).CreateShortcut({});$s.TargetPath={};$s.WorkingDirectory={};$s.IconLocation={};$s.Description='Makro+';$s.Save()",
@@ -75,6 +75,12 @@ fn dir_size(p: &Path) -> u64 {
 
 /// Copy the app into %LOCALAPPDATA%\Programs\MakroPlus and register it.
 pub fn install(desktop_shortcut: bool) -> Result<String, String> {
+    install_with(desktop_shortcut, true)
+}
+
+/// `copy_extras`: also copy the files next to the running exe (runtime, models, docs).
+/// The setup program runs from a download folder, where those names may be unrelated files.
+pub fn install_with(desktop_shortcut: bool, copy_extras: bool) -> Result<String, String> {
     let src_exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let src_dir = src_exe.parent().unwrap().to_path_buf();
     let dir = install_dir();
@@ -82,7 +88,10 @@ pub fn install(desktop_shortcut: bool) -> Result<String, String> {
     let exe = installed_exe();
     if !crate::win::same_path(&src_exe.display().to_string(), &exe.display().to_string()) {
         std::fs::copy(&src_exe, &exe).map_err(|e| format!("{}: {e}", t("Could not copy MakroPlus.exe (close the installed copy first)", "MakroPlus.exe kopyalanamadı (önce kurulu kopyayı kapatın)")))?;
-        for extra in ["runtime", "models", "USER_GUIDE.html", "LICENSE", "THIRD_PARTY_NOTICES.md", "BENIOKU.txt", "START_HERE.txt"] {
+        if !copy_extras {
+            crate::setup::write_documents(&dir);
+        }
+        for extra in ["runtime", "models", "USER_GUIDE.html", "LICENSE", "THIRD_PARTY_NOTICES.md", "BENIOKU.txt", "START_HERE.txt"].iter().filter(|_| copy_extras) {
             let p = src_dir.join(extra);
             if p.is_dir() {
                 let _ = copy_dir(&p, &dir.join(extra));
@@ -91,7 +100,7 @@ pub fn install(desktop_shortcut: bool) -> Result<String, String> {
             }
         }
         // A runtime that only exists in the development tree.
-        if !dir.join("runtime").exists() {
+        if copy_extras && !dir.join("runtime").exists() {
             if let Some(rt) = crate::llm::find_runtime() {
                 if let Some(llama) = rt.parent() {
                     let _ = copy_dir(llama, &dir.join("runtime").join("llama"));

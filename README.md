@@ -7,7 +7,7 @@ work across your apps: copy from one app and save into another, run menu command
 inside an app, transform text with AI, or keep a searchable clipboard. Use it in
 **English or Türkçe**, on **Windows and Linux**.
 
-**[Download Makro+ 3.1.0 for Windows x64](https://github.com/yafermys/MakroPlus/releases/download/v3.1.0/MakroPlus-3.1.0-win-x64.zip)** · [Linux packages](https://github.com/yafermys/MakroPlus/releases/tag/v3.1.0) · [Release notes](https://github.com/yafermys/MakroPlus/releases/tag/v3.1.0)
+**[Download Makro+ Setup for Windows](https://github.com/yafermys/MakroPlus/releases/download/v3.1.1/MakroPlus-Setup.exe)** (install or portable, you choose) · [Portable ZIP with local AI engine](https://github.com/yafermys/MakroPlus/releases/download/v3.1.1/MakroPlus-3.1.1-win-x64.zip) · [Linux packages](https://github.com/yafermys/MakroPlus/releases/tag/v3.1.1) · [Release notes](https://github.com/yafermys/MakroPlus/releases/tag/v3.1.1)
 
 Windows 10/11 x64 · Linux x86_64 (.deb, .rpm, AppImage, .tar.gz) · Native Rust app, no .NET · GPL-3.0-only
 
@@ -15,8 +15,9 @@ Windows 10/11 x64 · Linux x86_64 (.deb, .rpm, AppImage, .tar.gz) · Native Rust
 
 ## Get started
 
-1. **Download and run.** On Windows, extract the ZIP and open `MakroPlus.exe`
-   (portable), or run `Install.cmd` to add it to Start and *Installed apps*.
+1. **Download and run.** On Windows, open `MakroPlus-Setup.exe` and choose
+   **Install** (Start menu and *Settings › Apps › Installed apps*) or **Portable**
+   (a folder you choose, nothing registered). The ZIPs stay available too.
    On Linux, install the `.deb`/`.rpm` or run the AppImage.
 2. **Add a shortcut.** Choose **New shortcut**, record the keys (or draw a
    touchpad shape), pick what should happen, save.
@@ -77,7 +78,7 @@ is Windows-only for now. Details: [release notes](docs/releases/3.0.0.md).
 - **Report a problem:** [open an issue](https://github.com/yafermys/MakroPlus/issues/new/choose)
   with your OS and app version. Keep API keys and private settings out of reports.
 - **Downloads** are unsigned; verify them with the matching `.sha256` file.
-- **Source:** [matching source ZIP](https://github.com/yafermys/MakroPlus/releases/download/v3.1.0/MakroPlus-3.1.0-source.zip),
+- **Source:** [matching source ZIP](https://github.com/yafermys/MakroPlus/releases/download/v3.1.1/MakroPlus-3.1.1-source.zip),
   [build and contribute](CONTRIBUTING.md), [changes](CHANGELOG.md),
   [security](SECURITY.md), [third-party licenses](THIRD_PARTY_NOTICES.md).
   Makro+ 3 lives in `rust/`; the 2.x C# app remains in `src/`.
