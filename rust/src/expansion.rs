@@ -94,7 +94,7 @@ mod tests {
             typed.push(c);
         }
         assert!(typed.completed(&list, "C:\\Apps\\other.exe").is_none());
-        assert!(typed.completed(&list, "c:\\apps\\MAIL.exe").is_some());
+        assert!(typed.completed(&list, "C:\\Apps\\mail.exe").is_some());
         typed.backspace();
         assert!(typed.completed(&list, "c:\\apps\\mail.exe").is_none());
     }

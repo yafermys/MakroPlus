@@ -216,11 +216,12 @@ pub fn rotate_backup(src: &Path, dir: &Path, every: std::time::Duration, keep: u
     }
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S%3f").to_string();
-    let mut target = dir.join(format!("settings-{stamp}.json"));
-    let mut n = 1;
+    // The counter keeps name order equal to age order within one millisecond.
+    let mut n = 0;
+    let mut target = dir.join(format!("settings-{stamp}-{n:02}.json"));
     while target.exists() {
-        target = dir.join(format!("settings-{stamp}-{n:02}.json"));
         n += 1;
+        target = dir.join(format!("settings-{stamp}-{n:02}.json"));
     }
     std::fs::copy(src, &target).map_err(|e| e.to_string())?;
     let list = list_backups(dir);
