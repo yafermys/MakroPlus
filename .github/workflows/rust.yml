@@ -32,7 +32,7 @@ jobs:
       - name: Build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-dev libxcursor1 libxi6 libxrandr2 libgl1-mesa-dev libwayland-dev libx11-dev rpm file libfuse2 desktop-file-utils
+          sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-dev libxcursor1 libxi6 libxrandr2 libgl1-mesa-dev libwayland-dev libx11-dev rpm file libfuse2 desktop-file-utils zsync
       - name: Unit tests
         run: cargo test --release
       - name: Build
@@ -65,7 +65,10 @@ jobs:
           chmod +x "$APP/AppRun"
           curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/1.9.0/appimagetool-x86_64.AppImage
           chmod +x appimagetool
-          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool "$APP" "$OUT/MakroPlus-${VERSION}-x86_64.AppImage"
+          # Update information lets AppImageUpdate download only the changed blocks from the latest release.
+          UPDATE_INFO="gh-releases-zsync|yafermys|MakroPlus|latest|MakroPlus-*-x86_64.AppImage.zsync"
+          (cd "$OUT" && ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$OLDPWD/appimagetool" -u "$UPDATE_INFO" "$APP" "MakroPlus-${VERSION}-x86_64.AppImage")
+          test -s "$OUT/MakroPlus-${VERSION}-x86_64.AppImage.zsync"
           # Portable tarball
           T=$PWD/MakroPlus-${VERSION}-linux-x86_64; rm -rf "$T"; mkdir -p "$T"
           cp target/release/MakroPlus "$T/makroplus"

@@ -177,8 +177,10 @@ pub fn all(state: &State) -> Vec<ThemePalette> {
 }
 
 pub fn resolve(state: &State) -> ThemePalette {
+    // No chosen theme: follow the OS light/dark setting, and use light when it is unknown.
+    let dark = if state.theme_id.is_none() { crate::platform::system_prefers_dark().unwrap_or(false) } else { state.dark };
     let id = state.theme_id.clone().unwrap_or_default();
-    all(state).into_iter().find(|p| p.id == id).unwrap_or_else(|| presets().into_iter().find(|p| p.id == if state.dark { "graphite" } else { "paper" }).unwrap())
+    all(state).into_iter().find(|p| p.id == id).unwrap_or_else(|| presets().into_iter().find(|p| p.id == if dark { "graphite" } else { "paper" }).unwrap())
 }
 
 pub fn parse_hex(s: &str) -> Color32 {

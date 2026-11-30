@@ -319,6 +319,13 @@ pub fn appearance(app: &mut App, ui: &mut egui::Ui, st: &mut State) {
         }
         ui.add_space(10.0);
     }
+    let mut follow_system = st.theme_id.is_none();
+    if ui.checkbox(&mut follow_system, t("Follow the system light/dark setting", "Sistemin açık/koyu ayarını izle")).on_hover_text(t("Uses the light or dark theme to match the operating system when Makro+ starts.", "Makro+ açılırken işletim sistemine uyan açık veya koyu temayı kullanır.")).changed() {
+        st.theme_id = if follow_system { None } else { Some(current.id.clone()) };
+        st.dark = current.dark;
+        app.commit(st);
+    }
+    ui.add_space(6.0);
     let width = ui.available_width();
     let cols = ((width / 260.0).floor() as usize).max(1);
     let mut chosen = None;
