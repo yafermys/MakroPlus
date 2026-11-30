@@ -69,16 +69,49 @@ pub fn home(app: &mut App, ui: &mut egui::Ui, st: &mut State) {
             });
         });
         ui.add_space(12.0);
+        // Starter packs: open on first start, collapsed afterwards.
+        let mut changed = false;
+        egui::CollapsingHeader::new(RichText::new(t("Starter packs", "Hazır paketler")).family(super::bold()).size(16.0)).id_salt("packs").default_open(!st.templates_seen).show(ui, |ui| {
+            muted(ui, &c, t("Ready-made shortcuts you can add with one click and change later. Keys that are already taken are added switched off.", "Tek tıkla ekleyip sonra değiştirebileceğiniz hazır kısayollar. Tuşu dolu olanlar kapalı eklenir."));
+            ui.add_space(4.0);
+            for p in crate::templates::PACKS {
+                card(ui, &c, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new(t(p.name.0, p.name.1)).family(super::bold()));
+                            muted(ui, &c, t(p.description.0, p.description.1));
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if button(ui, t("Add", "Ekle")).clicked() {
+                                app.status = crate::templates::add(st, p.id);
+                                st.templates_seen = true;
+                                changed = true;
+                            }
+                        });
+                    });
+                });
+                ui.add_space(4.0);
+            }
+            if !st.templates_seen && ui.button(t("Hide on start", "Açılışta gizle")).clicked() {
+                st.templates_seen = true;
+                changed = true;
+            }
+        });
+        if changed {
+            app.commit(st);
+        }
+        ui.add_space(12.0);
         ui.columns(2, |cols| {
             card(&mut cols[0], &c, |ui| {
                 ui.set_width(ui.available_width());
-                section(ui, &c, t("What's new in 3.0", "3.0 ile gelenler"));
+                section(ui, &c, t("What's new in 3.1", "3.1 ile gelenler"));
                 for (en, tr) in [
-                    ("One shortcut, several apps: copy in one app, paste or save into another.", "Tek kısayol, birden çok uygulama: birinde kopyala, diğerine yapıştır veya kaydet."),
-                    ("Inside apps: scan menus, buttons and fields, then run them directly.", "Uygulama içi: menüleri, düğmeleri ve alanları tarayıp doğrudan çalıştırın."),
-                    ("Clipboard page: view, edit, pin and transform copied items with AI.", "Pano sayfası: kopyalananları görün, düzenleyin, sabitleyin, AI ile dönüştürün."),
-                    ("AI steps run when the shortcut runs: translate, summarise, rewrite.", "AI adımları kısayol çalışırken işler: çeviri, özet, yeniden yazma."),
-                    ("Optional install: appears in Start and Installed apps; the exe still runs portable.", "İsteğe bağlı kurulum: Başlat'ta ve Yüklü uygulamalarda görünür; exe taşınabilir çalışmaya devam eder."),
+                    ("Text expansion: type ;address and get the full text.", "Metin genişletme: ;adres yazın, tam metin gelsin."),
+                    ("If / Else and Repeat steps, and window steps for screen halves and monitors.", "Eğer / Değilse ve Tekrarla adımları; ekran yarısı ve monitör için pencere adımları."),
+                    ("Run workflows at a time of day or when an app starts.", "İş akışlarını belirli bir saatte veya bir uygulama açılınca çalıştırın."),
+                    ("Command palette, starter packs and usage counts for every shortcut.", "Komut paleti, hazır paketler ve her kısayol için kullanım sayısı."),
+                    ("Install updates in one click (Windows), automatic settings backups and a problem report.", "Güncellemeyi tek tıkla kurma (Windows), otomatik ayar yedekleri ve sorun raporu."),
                 ] {
                     ui.label(format!("•  {}", t(en, tr)));
                 }
@@ -127,9 +160,9 @@ pub fn shortcuts(app: &mut App, ui: &mut egui::Ui, st: &mut State) {
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             egui::ComboBox::from_id_salt("sc-filter")
-                .selected_text([t("All", "Tümü"), t("Keyboard", "Klavye"), t("Mouse", "Fare"), t("By application", "Uygulamaya göre"), t("Disabled", "Devre dışı")][app.shortcuts.filter.min(4)])
+                .selected_text([t("All", "Tümü"), t("Keyboard", "Klavye"), t("Mouse", "Fare"), t("By application", "Uygulamaya göre"), t("Disabled", "Devre dışı"), t("Never used", "Hiç kullanılmamış")][app.shortcuts.filter.min(5)])
                 .show_ui(ui, |ui| {
-                    for (i, l) in [t("All", "Tümü"), t("Keyboard", "Klavye"), t("Mouse", "Fare"), t("By application", "Uygulamaya göre"), t("Disabled", "Devre dışı")].iter().enumerate() {
+                    for (i, l) in [t("All", "Tümü"), t("Keyboard", "Klavye"), t("Mouse", "Fare"), t("By application", "Uygulamaya göre"), t("Disabled", "Devre dışı"), t("Never used", "Hiç kullanılmamış")].iter().enumerate() {
                         ui.selectable_value(&mut app.shortcuts.filter, i, *l);
                     }
                 });
@@ -148,6 +181,7 @@ pub fn shortcuts(app: &mut App, ui: &mut egui::Ui, st: &mut State) {
                     1 => !is_mouse(b),
                     2 => is_mouse(b),
                     4 => !b.enabled,
+                    5 => b.uses == 0,
                     _ => true,
                 }
         })
@@ -172,6 +206,7 @@ pub fn shortcuts(app: &mut App, ui: &mut egui::Ui, st: &mut State) {
                 let live = b.enabled && !st.paused && State::profile_active(b, profile.as_ref());
                 ui.label(RichText::new(if live { "●" } else { "○" }).color(if live { c.ok } else { c.muted })).on_hover_text(if live { t("Active", "Etkin") } else if !b.enabled { t("Disabled", "Devre dışı") } else { t("Not in the active profile or paused", "Etkin profilde değil veya duraklatıldı") });
                 let name_resp = super::cell(ui, col_name, egui::Label::new(RichText::new(&b.name).family(super::bold())).truncate().sense(egui::Sense::click()));
+                let name_resp = name_resp.on_hover_text(if b.uses == 0 { t("Never used yet", "Henüz hiç kullanılmadı").to_string() } else { ts(format!("Used {} times • last {}", b.uses, b.last_used), format!("{} kez kullanıldı • son {}", b.uses, b.last_used)) });
                 if name_resp.double_clicked() {
                     act = Some(("edit", i));
                 }

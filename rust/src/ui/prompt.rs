@@ -1,5 +1,5 @@
 //! Create shortcuts by describing them to the language model.
-use super::{accent_button, app_combo, button, card, header, muted, section, App, CaptureTarget, Page};
+use super::{accent_button, app_combo, card, header, muted, section, App, CaptureTarget, Page};
 use crate::i18n::{t, ts};
 use crate::llm::{PlanRequest, PlanResult};
 use crate::model::State;
@@ -20,11 +20,14 @@ pub struct PromptState {
     pub trace: Vec<crate::model::GesturePoint>,
     pub drawing: bool,
     pub shape_status: String,
+    /// The user confirmed the risky steps of the current plan.
+    pub risks_reviewed: bool,
 }
 
 impl PromptState {
     pub fn on_result(&mut self, r: Result<PlanResult, String>) {
         self.busy = false;
+        self.risks_reviewed = false;
         self.progress.clear();
         match r {
             Ok(p) => {
@@ -141,16 +144,27 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, st: &mut State) {
                     section(ui, &c, &format!("{} — {}", b.name, b.combo()));
                     muted(ui, &c, &ts(format!("Works in: {}", b.scope_name()), format!("Çalıştığı yer: {}", b.scope_name())));
                     for (i, s) in b.steps().iter().enumerate() {
-                        ui.label(format!("{:>2}. {}", i + 1, s.summary()));
+                        let risks = crate::risk::step_risks(s);
+                        if risks.is_empty() {
+                            ui.label(format!("{:>2}. {}", i + 1, s.summary()));
+                        } else {
+                            ui.label(RichText::new(format!("{:>2}. ⚠ {}  ({})", i + 1, s.summary(), risks.join(", "))).color(c.warn));
+                        }
                     }
                     for n in &r.notes {
                         ui.label(RichText::new(format!("ⓘ {n}")).size(12.5).color(c.muted));
                     }
+                    // Commands, deletions and network access need an explicit look before saving.
+                    let risky = !crate::risk::plan_risks(b.steps()).is_empty();
+                    if risky {
+                        ui.checkbox(&mut app.prompt.risks_reviewed, t("I checked the steps marked ⚠ (commands, deleting, network, system changes).", "⚠ işaretli adımları (komut, silme, ağ, sistem değişikliği) kontrol ettim."));
+                    }
+                    let can_save = !risky || app.prompt.risks_reviewed;
                     ui.horizontal(|ui| {
                         if accent_button(ui, &c, t("Review and save…", "İncele ve kaydet…")).clicked() {
                             app.open_editor(b.clone(), false);
                         }
-                        if r.errors.is_empty() && button(ui, t("Save directly", "Doğrudan kaydet")).clicked() {
+                        if r.errors.is_empty() && ui.add_enabled(can_save, egui::Button::new(t("Save directly", "Doğrudan kaydet"))).clicked() {
                             let mut nb = b.clone();
                             if nb.app_path.is_empty() && !app.prompt.scope.is_empty() {
                                 nb.app_path = app.prompt.scope.clone();

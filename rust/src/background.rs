@@ -343,6 +343,14 @@ mod video {
                     let _ = child.kill();
                     return Ok(());
                 }
+                // Hidden window: stop decoding until it is shown again.
+                if !crate::platform::main_window_visible() {
+                    let _ = child.kill();
+                    while !crate::platform::main_window_visible() && !stop.load(Ordering::Relaxed) {
+                        std::thread::sleep(std::time::Duration::from_millis(250));
+                    }
+                    break;
+                }
                 if out.read_exact(&mut frame).is_err() {
                     break;
                 }

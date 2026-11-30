@@ -2,7 +2,9 @@
 mod apps_page;
 mod clipboard_page;
 mod editor;
+mod expansions_page;
 mod pages;
+mod palette;
 mod prompt;
 mod settings;
 
@@ -21,6 +23,7 @@ pub enum Page {
     Prompt,
     Clipboard,
     Recorder,
+    Expansions,
     Recommended,
     Conflicts,
     History,
@@ -38,6 +41,7 @@ impl Page {
             Page::Prompt => t("Create with AI", "Yapay zekâ ile oluştur"),
             Page::Clipboard => t("Clipboard", "Pano"),
             Page::Recorder => t("Record macro", "Makro kaydet"),
+            Page::Expansions => t("Text expansion", "Metin genişletme"),
             Page::Recommended => t("Windows actions", "Windows eylemleri"),
             Page::Conflicts => t("Conflicts", "Çakışmalar"),
             Page::History => t("History", "Geçmiş"),
@@ -54,6 +58,7 @@ impl Page {
             Page::Prompt => '\u{E99A}',
             Page::Clipboard => '\u{E77F}',
             Page::Recorder => '\u{E7C8}',
+            Page::Expansions => '\u{E8D2}',
             Page::Recommended => '\u{E770}',
             Page::Conflicts => '\u{E7BA}',
             Page::History => '\u{E81C}',
@@ -95,6 +100,8 @@ pub struct App {
     pub prompt: prompt::PromptState,
     pub apps: apps_page::AppsState,
     pub clip: clipboard_page::ClipState,
+    pub expansions: expansions_page::ExpansionsState,
+    pub palette: palette::PaletteState,
     pub settings: settings::SettingsState,
     lang: String,
     update_dismissed: Vec<String>,
@@ -182,6 +189,7 @@ impl App {
             "prompt" => Page::Prompt,
             "clipboard" => Page::Clipboard,
             "recorder" => Page::Recorder,
+            "expansions" => Page::Expansions,
             "actions" => Page::Recommended,
             "conflicts" => Page::Conflicts,
             "history" => Page::History,
@@ -211,6 +219,8 @@ impl App {
             prompt: Default::default(),
             apps: Default::default(),
             clip: Default::default(),
+            expansions: Default::default(),
+            palette: Default::default(),
             settings: Default::default(),
             lang,
             update_dismissed: Vec::new(),
@@ -333,6 +343,11 @@ impl App {
                 }
                 UiEvent::ClipboardChanged => {}
                 UiEvent::ShowPage(p) => {
+                    if p == "palette" {
+                        self.palette.show(!crate::platform::main_window_visible());
+                        self.win_show();
+                        continue;
+                    }
                     if p == "recorder-stop" {
                         self.recorder.recording = false;
                         crate::engine::set_mode(crate::engine::MODE_NORMAL);
@@ -438,7 +453,7 @@ impl App {
         });
         ui.add_space(18.0);
         let groups: [&[Page]; 3] = [
-            &[Page::Home, Page::Shortcuts, Page::Apps, Page::Prompt, Page::Clipboard, Page::Recorder],
+            &[Page::Home, Page::Shortcuts, Page::Apps, Page::Prompt, Page::Clipboard, Page::Expansions, Page::Recorder],
             &[Page::Recommended, Page::Conflicts, Page::History],
             &[Page::Model, Page::Appearance, Page::Settings],
         ];
@@ -702,6 +717,8 @@ pub fn new_step(kind: &str) -> ActionStep {
             s.output = Some("paste".into());
         }
         "Copy selection" => s.var = Some("selection".into()),
+        "If" => s.path = Some("window".into()),
+        "Repeat" => s.count = 3,
         _ => {}
     }
     s
@@ -821,7 +838,14 @@ impl eframe::App for App {
                         ui.horizontal(|ui| {
                             ui.label(ico('\u{E896}').size(16.0).color(c.accent));
                             ui.label(RichText::new(crate::i18n::ts(format!("Makro+ {} is available.", a.tag), format!("Makro+ {} yayımlandı.", a.tag))).family(bold()));
-                            if accent_button(ui, &c, t("Open download page", "İndirme sayfasını aç")).clicked() {
+                            if crate::updates::can_install(&a) {
+                                if ui.add_enabled(!upd.checking, egui::Button::new(t("Install and restart", "Kur ve yeniden başlat"))).clicked() {
+                                    crate::updates::install_async(a.clone());
+                                }
+                                if ui.button(t("Release notes", "Sürüm notları")).clicked() {
+                                    let _ = crate::win::shell_open(&a.url, "", "");
+                                }
+                            } else if accent_button(ui, &c, t("Open download page", "İndirme sayfasını aç")).clicked() {
                                 let _ = crate::win::shell_open(&a.url, "", "");
                             }
                             if ui.button(t("Later", "Sonra")).clicked() {
@@ -841,6 +865,7 @@ impl eframe::App for App {
                     Page::Prompt => prompt::show(self, ui, st),
                     Page::Clipboard => clipboard_page::show(self, ui, st),
                     Page::Recorder => pages::recorder(self, ui, st),
+                    Page::Expansions => expansions_page::show(self, ui, st),
                     Page::Recommended => pages::recommended(self, ui, st),
                     Page::Conflicts => pages::conflicts(self, ui, st),
                     Page::History => pages::history(self, ui, st),
@@ -850,6 +875,7 @@ impl eframe::App for App {
                 }
             });
         });
+        palette::show(self, ctx, st);
         if self.editor.is_some() {
             editor::show(self, ctx, st);
         }

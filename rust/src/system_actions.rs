@@ -19,6 +19,7 @@ pub const CATALOG: &[Spec] = &[
     Spec { id: "screenshot", en: "Capture a screen region", tr: "Ekran bölgesi yakala", desc_en: "Choose an area and copy a screenshot.", desc_tr: "Bir alan seçip ekran görüntüsünü kopyalar.", category: "Everyday", confirm: false },
     Spec { id: "clipboard", en: "Windows clipboard history", tr: "Windows pano geçmişi", desc_en: "Open the Windows clipboard history (Win+V).", desc_tr: "Windows pano geçmişini açar (Win+V).", category: "Everyday", confirm: false },
     Spec { id: "makro-clipboard", en: "Makro+ clipboard", tr: "Makro+ panosu", desc_en: "Open the Makro+ clipboard page to view and edit copied items.", desc_tr: "Kopyalananları görmek ve düzenlemek için Makro+ pano sayfasını açar.", category: "Everyday", confirm: false },
+    Spec { id: "command-palette", en: "Makro+ command palette", tr: "Makro+ komut paleti", desc_en: "Search your shortcuts by name and run one without remembering its keys.", desc_tr: "Kısayollarınızı adıyla arayıp tuşunu hatırlamadan çalıştırın.", category: "Everyday", confirm: false },
     Spec { id: "emoji", en: "Emoji and symbols", tr: "Emoji ve semboller", desc_en: "Insert symbols, emoji and special characters.", desc_tr: "Sembol, emoji ve özel karakter ekler.", category: "Everyday", confirm: false },
     Spec { id: "explorer", en: "Open File Explorer", tr: "Dosya Gezgini'ni aç", desc_en: "Jump straight to your files.", desc_tr: "Doğrudan dosyalarınıza gider.", category: "Everyday", confirm: false },
     Spec { id: "task-manager", en: "Open Task Manager", tr: "Görev Yöneticisi'ni aç", desc_en: "Inspect running applications and resource usage.", desc_tr: "Çalışan uygulamaları ve kaynak kullanımını gösterir.", category: "System", confirm: false },
@@ -71,6 +72,10 @@ pub fn run(id: &str, ui: &dyn Fn(crate::UiEvent)) -> Result<String, String> {
         "screenshot" => chord(12, 83),
         "clipboard" => chord(8, 86),
         "emoji" => chord(8, 190),
+        "command-palette" => {
+            ui(crate::UiEvent::ShowPage("palette".into()));
+            Ok(t("Command palette opened.", "Komut paleti açıldı.").into())
+        }
         "makro-clipboard" => {
             ui(crate::UiEvent::ShowPage("clipboard".into()));
             Ok(t("Clipboard page opened.", "Pano sayfası açıldı.").into())
@@ -164,6 +169,10 @@ pub fn run(id: &str, ui: &dyn Fn(crate::UiEvent)) -> Result<String, String> {
         "network" => first(&[&["gnome-control-center", "network"], &["systemsettings", "kcm_networkmanagement"], &["nm-connection-editor"]]),
         "storage" => first(&[&["baobab"], &["filelight"], &["gnome-disks"]]),
         "updates" | "update-settings" => first(&[&["gnome-software", "--mode=updates"], &["plasma-discover", "--mode", "update"], &["mintupdate"], &["update-manager"]]),
+        "command-palette" => {
+            ui(crate::UiEvent::ShowPage("palette".into()));
+            Ok(())
+        }
         "makro-clipboard" => {
             ui(crate::UiEvent::ShowPage("clipboard".into()));
             Ok(())

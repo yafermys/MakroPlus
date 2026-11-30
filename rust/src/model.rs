@@ -39,6 +39,15 @@ pub struct Binding {
     pub is_macro: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gesture: Option<ShapeTemplate>,
+    // 3.1 additions
+    /// Runs at a time of day or when an application starts, instead of on a key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trigger: Option<Trigger>,
+    /// How many times the shortcut ran, and when it last ran.
+    #[serde(skip_serializing_if = "is_zero_u")]
+    pub uses: u64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub last_used: String,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -96,6 +105,9 @@ impl Default for Binding {
             profile_id: String::new(),
             is_macro: false,
             gesture: None,
+            trigger: None,
+            uses: 0,
+            last_used: String::new(),
             extra: Map::new(),
         }
     }
@@ -115,6 +127,9 @@ fn is_zero(v: &i32) -> bool {
 fn is_false(v: &bool) -> bool {
     !*v
 }
+fn is_zero_u(v: &u64) -> bool {
+    *v == 0
+}
 fn is_zero_f(v: &f64) -> bool {
     *v == 0.0
 }
@@ -133,6 +148,9 @@ impl Binding {
     pub fn combo(&self) -> String {
         if self.gesture.is_some() {
             return crate::i18n::t("Touchpad shape", "Touchpad şekli").to_string();
+        }
+        if let Some(tr) = &self.trigger {
+            return tr.label();
         }
         crate::keys::label(self.mods, self.key, self.prefix_key)
     }
@@ -222,6 +240,13 @@ pub struct ActionStep {
     pub output: Option<String>,
     #[serde(skip_serializing_if = "is_false")]
     pub append: bool,
+    // 3.1 additions
+    /// If: run the block when the condition is false.
+    #[serde(skip_serializing_if = "is_false")]
+    pub negate: bool,
+    /// Repeat: how many times the block runs.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub count: i32,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -256,6 +281,8 @@ impl Default for ActionStep {
             instruction: None,
             output: None,
             append: false,
+            negate: false,
+            count: 0,
             extra: Map::new(),
         }
     }
@@ -300,6 +327,11 @@ impl ActionStep {
             "AI" => format!("AI: {}", short(self.instruction.as_deref().unwrap_or(""), 60)),
             "Notify" => format!("{}: {}", t("Notify", "Bildir"), short(&self.text, 60)),
             "Set variable" => format!("{{{}}} = “{}”", self.var.clone().unwrap_or_default(), short(&self.text, 40)),
+            "If" => format!("{} {}{}{}", t("If", "Eğer"), if self.negate { t("NOT ", "DEĞİL ") } else { "" }, crate::flow::condition_label(&p), if self.text.is_empty() { String::new() } else { format!(": “{}”", short(&self.text, 40)) }),
+            "Else" => t("Else", "Değilse").into(),
+            "End if" => t("End if", "Eğer sonu").into(),
+            "Repeat" => format!("{} {}×", t("Repeat", "Tekrarla"), self.count),
+            "End repeat" => t("End repeat", "Tekrar sonu").into(),
             "Mouse click" | "Mouse drag" | "Scroll" => format!(
                 "{} • ({}, {}){}",
                 self.kind,
@@ -530,10 +562,12 @@ pub struct ClipboardOptions {
     pub persist: bool,
     pub max_items: usize,
     pub capture_images: bool,
+    /// Unpinned entries older than this many days are removed (0 = keep).
+    pub expire_days: u32,
 }
 impl Default for ClipboardOptions {
     fn default() -> Self {
-        ClipboardOptions { enabled: true, persist: true, max_items: 300, capture_images: false }
+        ClipboardOptions { enabled: true, persist: true, max_items: 300, capture_images: false, expire_days: 0 }
     }
 }
 
@@ -596,6 +630,10 @@ pub struct State {
     pub start_with_windows: bool,
     pub start_minimized: bool,
     pub close_to_tray: bool,
+    // 3.1 additions
+    pub expansions: Vec<Expansion>,
+    /// The starter template gallery was shown (or dismissed) once.
+    pub templates_seen: bool,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -635,6 +673,8 @@ impl Default for State {
             start_with_windows: false,
             start_minimized: false,
             close_to_tray: true,
+            expansions: Vec::new(),
+            templates_seen: false,
             extra: Map::new(),
         }
     }
@@ -709,7 +749,7 @@ impl State {
         let mut list: Vec<Binding> = self
             .bindings
             .iter()
-            .filter(|b| b.enabled && b.gesture.is_none() && Self::profile_active(b, profile))
+            .filter(|b| b.enabled && b.gesture.is_none() && b.trigger.is_none() && Self::profile_active(b, profile))
             .cloned()
             .collect();
         list.sort_by_key(|b| b.profile_id.is_empty());
@@ -741,5 +781,64 @@ impl State {
 
     pub fn inventory(&self, app: &str) -> Option<&AppInventory> {
         self.app_inventories.iter().find(|i| crate::win::same_path(&i.app_path, app))
+    }
+}
+
+/// A non-key trigger: a time of day, or an application starting.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct Trigger {
+    /// "time" or "app".
+    pub kind: String,
+    /// "HH:MM", 24-hour clock.
+    pub time: String,
+    /// ISO weekdays 1 (Monday) – 7 (Sunday); empty means every day.
+    pub days: Vec<u8>,
+    pub app_path: String,
+}
+
+impl Trigger {
+    pub fn label(&self) -> String {
+        use crate::i18n::t;
+        match self.kind.as_str() {
+            "time" => {
+                let days = if self.days.is_empty() || self.days.len() == 7 { t("every day", "her gün").to_string() } else { self.days.iter().map(|d| weekday_short(*d)).collect::<Vec<_>>().join(" ") };
+                format!("⏰ {} • {days}", self.time)
+            }
+            "app" => format!("▶ {} {}", crate::apps::display_name(&self.app_path), t("starts", "açılınca")),
+            _ => self.kind.clone(),
+        }
+    }
+}
+
+pub fn weekday_short(d: u8) -> &'static str {
+    use crate::i18n::t;
+    match d {
+        1 => t("Mon", "Pzt"),
+        2 => t("Tue", "Sal"),
+        3 => t("Wed", "Çar"),
+        4 => t("Thu", "Per"),
+        5 => t("Fri", "Cum"),
+        6 => t("Sat", "Cmt"),
+        _ => t("Sun", "Paz"),
+    }
+}
+
+/// Text expansion: typing the abbreviation replaces it with the text.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct Expansion {
+    pub id: String,
+    pub abbreviation: String,
+    pub text: String,
+    pub enabled: bool,
+    /// Only in this application (empty: everywhere).
+    pub app_path: String,
+    #[serde(skip_serializing_if = "is_zero_u")]
+    pub uses: u64,
+}
+impl Default for Expansion {
+    fn default() -> Self {
+        Expansion { id: new_id(), abbreviation: String::new(), text: String::new(), enabled: true, app_path: String::new(), uses: 0 }
     }
 }

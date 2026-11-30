@@ -604,3 +604,77 @@ mod tests {
         assert_eq!(super::b64_encode(b"Man"), "TWFu");
     }
 }
+
+/// Work area (screen minus taskbar) of the monitor that holds most of the window.
+pub fn monitor_work_area(hwnd: Hwnd) -> Option<(i32, i32, i32, i32)> {
+    use windows_sys::Win32::Graphics::Gdi::*;
+    unsafe {
+        let m = MonitorFromWindow(h(hwnd), MONITOR_DEFAULTTONEAREST);
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        if m.is_null() || GetMonitorInfoW(m, &mut info) == 0 {
+            return None;
+        }
+        let r = info.rcWork;
+        Some((r.left, r.top, r.right, r.bottom))
+    }
+}
+
+/// Work areas of all monitors, left to right.
+pub fn monitor_work_areas() -> Vec<(i32, i32, i32, i32)> {
+    use windows_sys::Win32::Graphics::Gdi::*;
+    unsafe extern "system" fn each(m: HMONITOR, _dc: HDC, _r: *mut RECT, data: LPARAM) -> BOOL {
+        let list = &mut *(data as *mut Vec<(i32, i32, i32, i32)>);
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(m, &mut info) != 0 {
+            let r = info.rcWork;
+            list.push((r.left, r.top, r.right, r.bottom));
+        }
+        1
+    }
+    let mut list: Vec<(i32, i32, i32, i32)> = Vec::new();
+    unsafe {
+        EnumDisplayMonitors(null_mut(), null(), Some(each), &mut list as *mut _ as LPARAM);
+    }
+    list.sort_by_key(|r| (r.0, r.1));
+    list
+}
+
+/// Move and resize a window (restored first, so a maximised window can move).
+pub fn set_window_rect(hwnd: Hwnd, x: i32, y: i32, w: i32, height: i32) {
+    unsafe {
+        if IsZoomed(h(hwnd)) != 0 || IsIconic(h(hwnd)) != 0 {
+            ShowWindow(h(hwnd), SW_RESTORE);
+        }
+        SetWindowPos(h(hwnd), null_mut(), x, y, w, height, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+
+/// The character a key press types in the foreground window's keyboard layout.
+/// Flag 4 keeps the call from changing dead-key state, so typing is not disturbed.
+pub fn typed_char(vk: i32, shift: bool, altgr: bool) -> Option<char> {
+    unsafe {
+        let thread = GetWindowThreadProcessId(GetForegroundWindow(), null_mut());
+        let layout = GetKeyboardLayout(thread);
+        let mut state = [0u8; 256];
+        if shift {
+            state[VK_SHIFT as usize] = 0x80;
+        }
+        if altgr {
+            state[VK_CONTROL as usize] = 0x80;
+            state[VK_MENU as usize] = 0x80;
+        }
+        if GetKeyState(VK_CAPITAL as i32) & 1 != 0 {
+            state[VK_CAPITAL as usize] = 0x01;
+        }
+        let mut buf = [0u16; 8];
+        let scan = MapVirtualKeyExW(vk as u32, MAPVK_VK_TO_VSC, layout);
+        let n = ToUnicodeEx(vk as u32, scan, state.as_ptr(), buf.as_mut_ptr(), buf.len() as i32, 4, layout);
+        if n == 1 {
+            char::from_u32(buf[0] as u32).filter(|c| !c.is_control())
+        } else {
+            None
+        }
+    }
+}

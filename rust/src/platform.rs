@@ -110,3 +110,86 @@ mod tests {
         assert_eq!(super::gtk_theme_dark(""), None);
     }
 }
+
+/// Window step actions: (id, English, Turkish).
+pub const WINDOW_ACTIONS: &[(&str, &str, &str)] = &[
+    ("minimize", "Minimize", "Simge durumuna küçült"),
+    ("maximize", "Maximize", "Ekranı kapla"),
+    ("restore", "Restore", "Geri getir"),
+    ("close", "Close", "Kapat"),
+    ("topmost", "Always on top", "Her zaman üstte"),
+    ("untopmost", "Not on top", "Üstte değil"),
+    ("snap-left", "Left half of the screen", "Ekranın sol yarısı"),
+    ("snap-right", "Right half of the screen", "Ekranın sağ yarısı"),
+    ("snap-top", "Top half of the screen", "Ekranın üst yarısı"),
+    ("snap-bottom", "Bottom half of the screen", "Ekranın alt yarısı"),
+    ("center", "Center on the screen", "Ekranda ortala"),
+    ("next-monitor", "Move to the next monitor", "Sonraki monitöre taşı"),
+];
+
+/// Rectangles are (left, top, right, bottom). Returns where the window goes.
+pub fn place_rect(how: &str, window: (i32, i32, i32, i32), work: (i32, i32, i32, i32), next_work: Option<(i32, i32, i32, i32)>) -> Option<(i32, i32, i32, i32)> {
+    let (l, t, r, b) = work;
+    let (w, h) = (r - l, b - t);
+    let (ww, wh) = ((window.2 - window.0).min(w), (window.3 - window.1).min(h));
+    Some(match how {
+        "snap-left" => (l, t, l + w / 2, b),
+        "snap-right" => (l + w / 2, t, r, b),
+        "snap-top" => (l, t, r, t + h / 2),
+        "snap-bottom" => (l, t + h / 2, r, b),
+        "center" => {
+            let x = l + (w - ww) / 2;
+            let y = t + (h - wh) / 2;
+            (x, y, x + ww, y + wh)
+        }
+        "next-monitor" => {
+            let (nl, nt, nr, nb) = next_work?;
+            // Keep the window's relative position and size on the new monitor.
+            let (nw, nh) = (nr - nl, nb - nt);
+            let fx = (window.0 - l) as f64 / w.max(1) as f64;
+            let fy = (window.1 - t) as f64 / h.max(1) as f64;
+            let sw = ((ww as f64 / w.max(1) as f64) * nw as f64).round() as i32;
+            let sh = ((wh as f64 / h.max(1) as f64) * nh as f64).round() as i32;
+            let x = (nl + (fx * nw as f64).round() as i32).clamp(nl, (nr - sw).max(nl));
+            let y = (nt + (fy * nh as f64).round() as i32).clamp(nt, (nb - sh).max(nt));
+            (x, y, x + sw, y + sh)
+        }
+        _ => return None,
+    })
+}
+
+/// Move or resize a window for one of the placement actions.
+#[cfg(windows)]
+pub fn place_window(w: crate::win::Hwnd, how: &str) -> Result<(), String> {
+    let rect = crate::win::window_rect(w).ok_or("window")?;
+    let work = crate::win::monitor_work_area(w).ok_or("monitor")?;
+    let areas = crate::win::monitor_work_areas();
+    let next = areas.iter().position(|a| *a == work).map(|i| areas[(i + 1) % areas.len()]).filter(|a| *a != work);
+    if how == "next-monitor" && next.is_none() {
+        return Err(crate::i18n::t("There is only one monitor.", "Yalnızca bir monitör var.").into());
+    }
+    let (l, t, r, b) = place_rect(how, rect, work, next).ok_or("placement")?;
+    crate::win::set_window_rect(w, l, t, r - l, b - t);
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn place_window(_w: crate::win::Hwnd, _how: &str) -> Result<(), String> {
+    Err(crate::i18n::t("Placing windows is available on Windows only for now.", "Pencere yerleştirme şimdilik yalnızca Windows'ta kullanılabilir.").into())
+}
+
+#[cfg(test)]
+mod place_tests {
+    use super::place_rect;
+    #[test]
+    fn places_windows() {
+        let work = (0, 0, 1920, 1040);
+        assert_eq!(place_rect("snap-left", (100, 100, 900, 700), work, None), Some((0, 0, 960, 1040)));
+        assert_eq!(place_rect("snap-bottom", (100, 100, 900, 700), work, None), Some((0, 520, 1920, 1040)));
+        assert_eq!(place_rect("center", (0, 0, 800, 600), work, None), Some((560, 220, 1360, 820)));
+        // Same relative spot and size on a monitor to the right with a different size.
+        assert_eq!(place_rect("next-monitor", (0, 0, 960, 520), work, Some((1920, 0, 3200, 720))), Some((1920, 0, 2560, 360)));
+        assert_eq!(place_rect("next-monitor", (0, 0, 960, 520), work, None), None);
+        assert_eq!(place_rect("unknown", (0, 0, 1, 1), work, None), None);
+    }
+}

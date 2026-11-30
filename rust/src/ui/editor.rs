@@ -97,7 +97,8 @@ fn step_form(app: &mut App, ui: &mut egui::Ui, st: &mut State, i: usize) {
         let Some(s) = steps.get_mut(i) else { return };
         ui.label(RichText::new(rules::step_label(&s.kind)).family(super::bold()).size(16.0));
         let app_kinds = ["Focus", "Open application", "Open content", "Menu command", "Wait for window", "Window action", "Key", "Text", "Paste text", "Click button", "Click element", "Set field"];
-        if app_kinds.contains(&s.kind.as_str()) {
+        let if_app = s.kind == "If" && matches!(s.path.as_deref(), Some("window") | Some("front"));
+        if app_kinds.contains(&s.kind.as_str()) || if_app {
             let required = matches!(s.kind.as_str(), "Focus" | "Open application");
             ui.label(if required { t("Application", "Uygulama") } else { t("Application (optional — must be in front)", "Uygulama (isteğe bağlı — önde olmalı)") });
             let mut v = s.app_path.clone().unwrap_or_default();
@@ -192,11 +193,41 @@ fn step_form(app: &mut App, ui: &mut egui::Ui, st: &mut State, i: usize) {
                 });
             }
             "Window action" => {
-                egui::ComboBox::from_id_salt("winact").selected_text(s.text.clone()).show_ui(ui, |ui| {
-                    for (v, en, tr) in [("minimize", "Minimize", "Simge durumuna küçült"), ("maximize", "Maximize", "Ekranı kapla"), ("restore", "Restore", "Geri getir"), ("close", "Close", "Kapat"), ("topmost", "Always on top", "Her zaman üstte"), ("untopmost", "Not on top", "Üstte değil")] {
+                let current = crate::platform::WINDOW_ACTIONS.iter().find(|a| a.0 == s.text).map(|a| t(a.1, a.2)).unwrap_or("");
+                egui::ComboBox::from_id_salt("winact").selected_text(current).show_ui(ui, |ui| {
+                    for (v, en, tr) in crate::platform::WINDOW_ACTIONS {
                         ui.selectable_value(&mut s.text, v.to_string(), t(en, tr));
                     }
                 });
+            }
+            "If" => {
+                let mut cond = s.path.clone().unwrap_or_else(|| "window".into());
+                egui::ComboBox::from_id_salt("if-cond").width(ui.available_width()).selected_text(crate::flow::condition_label(&cond)).show_ui(ui, |ui| {
+                    for (v, en, tr) in crate::flow::CONDITIONS {
+                        ui.selectable_value(&mut cond, v.to_string(), t(en, tr));
+                    }
+                });
+                s.path = Some(cond.clone());
+                if cond == "variable" {
+                    opt_field(ui, t("Variable name", "Değişken adı"), &mut s.var, "selection");
+                }
+                if cond != "front" {
+                    ui.label(match cond.as_str() {
+                        "file" => t("Path", "Yol"),
+                        "window" => t("Title contains", "Başlık şunu içersin"),
+                        _ => t("Text", "Metin"),
+                    });
+                    ui.add(egui::TextEdit::singleline(&mut s.text).desired_width(f32::INFINITY));
+                }
+                ui.checkbox(&mut s.negate, t("Run the block when the condition is NOT met", "Koşul sağlanMAZSA bloğu çalıştır"));
+                muted(ui, &c, t("Steps up to Else (or End if) run when the condition holds; steps after Else run otherwise.", "Değilse (veya Eğer sonu) adımına kadarki adımlar koşul sağlanınca, Değilse'den sonrakiler sağlanmayınca çalışır."));
+            }
+            "Repeat" => {
+                ui.horizontal(|ui| {
+                    ui.label(t("Times", "Kez"));
+                    ui.add(egui::DragValue::new(&mut s.count).range(1..=crate::flow::MAX_REPEAT));
+                });
+                muted(ui, &c, t("Steps up to End repeat run this many times. {i} is the current round (1, 2, …).", "Tekrar sonu adımına kadarki adımlar bu kadar çalışır. {i} geçerli turdur (1, 2, …)."));
             }
             "Copy selection" => opt_field(ui, t("Store in variable", "Değişkene kaydet"), &mut s.var, "selection"),
             "Write file" => {
@@ -526,28 +557,70 @@ fn body(app: &mut App, ui: &mut egui::Ui, st: &mut State) {
             ui.add(egui::TextEdit::singleline(&mut ed.b.name).desired_width(f32::INFINITY));
             ui.end_row();
             ui.label(t("Trigger type", "Tetikleyici türü"));
-            ui.horizontal(|ui| {
-                if ui.radio(!ed.shape, t("Key / mouse button", "Tuş / fare düğmesi")).clicked() && ed.shape {
+            let trigger_kind = ed.b.trigger.as_ref().map(|t| t.kind.clone()).unwrap_or_default();
+            ui.horizontal_wrapped(|ui| {
+                if ui.radio(!ed.shape && trigger_kind.is_empty(), t("Key / mouse button", "Tuş / fare düğmesi")).clicked() && (ed.shape || !trigger_kind.is_empty()) {
                     ed.shape = false;
                     ed.b.gesture = None;
+                    ed.b.trigger = None;
                     crate::gesture::set_mode(crate::gesture::MODE_LISTEN);
                     ed.drawing = false;
                 }
                 if ui.radio(ed.shape, t("Touchpad shape", "Touchpad şekli")).clicked() && !ed.shape {
                     ed.shape = true;
+                    ed.b.trigger = None;
                     ed.b.key = 0;
                     ed.b.mods = 0;
                     ed.b.prefix_key = 0;
                     ed.trigger_text.clear();
                 }
+                for (kind, label) in [("time", t("At a time", "Belirli saatte")), ("app", t("When an app starts", "Uygulama açılınca"))] {
+                    if ui.radio(trigger_kind == kind, label).clicked() && trigger_kind != kind {
+                        ed.shape = false;
+                        ed.b.gesture = None;
+                        ed.b.key = 0;
+                        ed.b.mods = 0;
+                        ed.b.prefix_key = 0;
+                        ed.trigger_text.clear();
+                        ed.b.kind = "Workflow".into();
+                        ed.b.trigger = Some(crate::model::Trigger { kind: kind.into(), time: "09:00".into(), ..Default::default() });
+                    }
+                }
             });
             ui.end_row();
+            if let Some(tr) = ed.b.trigger.as_mut() {
+                if tr.kind == "time" {
+                    ui.label(t("Time", "Saat"));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add(egui::TextEdit::singleline(&mut tr.time).hint_text("09:30").desired_width(70.0));
+                        for d in 1..=7u8 {
+                            let mut on = tr.days.contains(&d);
+                            if ui.toggle_value(&mut on, crate::model::weekday_short(d)).changed() {
+                                if on {
+                                    tr.days.push(d);
+                                    tr.days.sort();
+                                } else {
+                                    tr.days.retain(|x| *x != d);
+                                }
+                            }
+                        }
+                        muted(ui, &c, t("No day selected: every day.", "Gün seçilmezse: her gün."));
+                    });
+                } else {
+                    ui.label(t("Application", "Uygulama"));
+                    let mut p = tr.app_path.clone();
+                    if app_combo(ui, "trigger-app", &mut p, &mut st.application_paths, false, "", 320.0) {
+                        tr.app_path = p;
+                    }
+                }
+                ui.end_row();
+            }
             if ed.shape {
                 ui.label(t("Shape", "Şekil"));
                 ui.vertical(|ui| shape_box(ui, &c, &mut ed.trace, &mut ed.drawing, &mut ed.shape_status, &st.gestures.device));
                 ui.end_row();
             }
-            if !ed.shape {
+            if !ed.shape && ed.b.trigger.is_none() {
             ui.label(t("Trigger", "Tetikleyici"));
             ui.horizontal(|ui| {
                 if ui.add(egui::TextEdit::singleline(&mut ed.trigger_text).hint_text("Ctrl+Alt+F6 / Del+5 / XButton1").desired_width(220.0)).changed() {
@@ -657,7 +730,7 @@ fn body(app: &mut App, ui: &mut egui::Ui, st: &mut State) {
         let ed = app.editor.as_mut().unwrap();
         ui.horizontal(|ui| {
             egui::ComboBox::from_id_salt("add-kind").width(ui.available_width() - 80.0).selected_text(rules::step_label(&ed.add_kind)).show_ui(ui, |ui| {
-                let groups = [("input", t("Keyboard & mouse", "Klavye ve fare")), ("apps", t("Applications & windows", "Uygulamalar ve pencereler")), ("inapp", t("Inside the app", "Uygulama içinde")), ("clipboard", t("Clipboard", "Pano")), ("files", t("Files", "Dosyalar")), ("ai", t("AI & variables", "AI ve değişkenler")), ("system", t("System & scripts", "Sistem ve betikler"))];
+                let groups = [("input", t("Keyboard & mouse", "Klavye ve fare")), ("apps", t("Applications & windows", "Uygulamalar ve pencereler")), ("inapp", t("Inside the app", "Uygulama içinde")), ("clipboard", t("Clipboard", "Pano")), ("files", t("Files", "Dosyalar")), ("ai", t("AI & variables", "AI ve değişkenler")), ("logic", t("Conditions & loops", "Koşullar ve döngüler")), ("system", t("System & scripts", "Sistem ve betikler"))];
                 for (g, gname) in groups {
                     ui.label(RichText::new(gname).size(12.0).color(c.muted));
                     for k in rules::STEP_KINDS.iter().filter(|k| k.3 == g && !k.0.starts_with("Mouse") && k.0 != "Scroll") {
@@ -705,6 +778,12 @@ fn body(app: &mut App, ui: &mut egui::Ui, st: &mut State) {
                     s.app_path = Some(ed.b.app_path.clone());
                 }
                 steps.insert(at, s);
+                // Blocks are added with their closing step, so the workflow stays valid.
+                match ed.add_kind.as_str() {
+                    "If" => steps.insert(at + 1, new_step("End if")),
+                    "Repeat" => steps.insert(at + 1, new_step("End repeat")),
+                    _ => {}
+                }
                 ed.selected = Some(at);
             }
             _ => {}

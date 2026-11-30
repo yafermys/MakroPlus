@@ -31,6 +31,11 @@ pub const STEP_KINDS: &[(&str, &str, &str, &str)] = &[
     ("AI", "AI: transform text when it runs", "AI: çalışırken metni işle", "ai"),
     ("Set variable", "Set a variable", "Değişken ata", "ai"),
     ("Notify", "Show a notification", "Bildirim göster", "ai"),
+    ("If", "If (condition) … End if", "Eğer (koşul) … Eğer sonu", "logic"),
+    ("Else", "Else", "Değilse", "logic"),
+    ("End if", "End if", "Eğer sonu", "logic"),
+    ("Repeat", "Repeat N times … End repeat", "N kez tekrarla … Tekrar sonu", "logic"),
+    ("End repeat", "End repeat", "Tekrar sonu", "logic"),
     ("PowerShell", "PowerShell script", "PowerShell betiği", "system"),
     ("Terminal (cmd)", "Command prompt (cmd)", "Komut istemi (cmd)", "system"),
     ("System", "Windows action", "Windows eylemi", "system"),
@@ -249,8 +254,24 @@ pub fn validate_step(s: &ActionStep, is_macro: bool) -> Option<String> {
                 None
             }
         }
+        "If" => {
+            let cond = s.path.as_deref().unwrap_or("");
+            if !crate::flow::CONDITIONS.iter().any(|c| c.0 == cond) {
+                Some(t("Choose a condition.", "Bir koşul seçin.").into())
+            } else if cond == "front" && s.app().is_empty() {
+                Some(t("Choose the application to check.", "Denetlenecek uygulamayı seçin.").into())
+            } else if cond == "variable" && s.var.as_deref().unwrap_or("").trim().is_empty() {
+                Some(t("Enter a variable name.", "Değişken adı girin.").into())
+            } else if matches!(cond, "clipboard" | "file") && s.text.trim().is_empty() {
+                Some(t("Enter the text or path to check.", "Denetlenecek metni veya yolu girin.").into())
+            } else {
+                None
+            }
+        }
+        "Repeat" => (!(1..=crate::flow::MAX_REPEAT).contains(&s.count)).then(|| ts(format!("Repeat 1–{} times.", crate::flow::MAX_REPEAT), format!("1–{} kez tekrarlayın.", crate::flow::MAX_REPEAT))),
+        "Else" | "End if" | "End repeat" => None,
         "Window action" => {
-            if !["minimize", "maximize", "restore", "close", "topmost", "untopmost"].contains(&s.text.as_str()) {
+            if !crate::platform::WINDOW_ACTIONS.iter().any(|a| a.0 == s.text) {
                 Some(t("Choose a window action.", "Bir pencere eylemi seçin.").into())
             } else {
                 None
@@ -275,7 +296,14 @@ pub fn validate(b: &Binding, all: &[Binding]) -> Option<String> {
     if b.name.trim().is_empty() {
         return Some(t("Enter a name for the shortcut.", "Kısayol için bir ad girin.").into());
     }
-    if let Some(g) = &b.gesture {
+    if let Some(tr) = &b.trigger {
+        if let Some(e) = crate::scheduler::validate(tr) {
+            return Some(e);
+        }
+        if b.kind != "Workflow" {
+            return Some(t("Time and app triggers run workflows (steps).", "Zaman ve uygulama tetikleyicileri iş akışı (adımlar) çalıştırır.").into());
+        }
+    } else if let Some(g) = &b.gesture {
         if let Some(e) = crate::gesture::validate(g) {
             return Some(e.into());
         }
@@ -320,7 +348,7 @@ pub fn validate(b: &Binding, all: &[Binding]) -> Option<String> {
                     return Some(ts(format!("Step {}: {e}", i + 1), format!("Adım {}: {e}", i + 1)));
                 }
             }
-            None
+            crate::flow::match_blocks(b.steps()).err()
         }
         "Disable key" => None,
         "System" => crate::system_actions::find(&b.target).is_none().then(|| t("Choose a Windows action.", "Bir Windows eylemi seçin.").into()),

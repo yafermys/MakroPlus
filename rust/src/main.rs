@@ -2,19 +2,26 @@
 //! Makro+ 3 — keyboard, mouse and multi-app automation for Windows.
 
 mod actions;
+mod admin;
 mod apps;
 mod background;
 mod clipstore;
+mod diagnostics;
 mod engine;
+mod expansion;
+mod flow;
 mod gesture;
 mod i18n;
 mod keys;
 mod llm;
 mod model;
 mod platform;
+mod risk;
 mod rules;
+mod scheduler;
 mod storage;
 mod system_actions;
+mod templates;
 mod theme;
 mod ui;
 mod updates;
@@ -129,14 +136,14 @@ pub fn request_save() {
 pub fn save_now() -> Result<(), String> {
     let data = storage::serialize(&app_state().lock())?;
     SAVE_PENDING.store(false, Ordering::SeqCst);
-    storage::write_atomic(&storage::settings_path(), &data)
+    storage::write_settings(&data)
 }
 
 /// Save while the caller already holds the state lock (UI thread).
 pub fn save_now_from_ui(st: &model::State) -> Result<(), String> {
     let data = storage::serialize(st)?;
     SAVE_PENDING.store(false, Ordering::SeqCst);
-    storage::write_atomic(&storage::settings_path(), &data)
+    storage::write_settings(&data)
 }
 
 fn start_saver() {
@@ -155,7 +162,8 @@ fn start_saver() {
             if SAVE_PENDING.swap(false, Ordering::SeqCst) {
                 let data = storage::serialize(&app_state().lock());
                 if let Ok(data) = data {
-                    if let Err(e) = storage::write_atomic(&storage::settings_path(), &data) {
+                    if let Err(e) = storage::write_settings(&data) {
+                        diagnostics::record("settings", &e);
                         send_ui(UiEvent::Status(format!("{} {e}", i18n::t("Settings could not be saved:", "Ayarlar kaydedilemedi:"))));
                     }
                 }
@@ -194,6 +202,7 @@ fn load_icon() -> Option<eframe::egui::IconData> {
 }
 
 fn main() {
+    diagnostics::install_panic_hook();
     let args: Vec<String> = std::env::args().collect();
     let has = |a: &str| args.iter().any(|x| x == a);
     if has("--uninstall") {
@@ -218,6 +227,7 @@ fn main() {
     if let Some(i) = args.iter().position(|a| a == "--wait-pid") {
         if let Some(pid) = args.get(i + 1).and_then(|p| p.parse().ok()) {
             wait_for_pid(pid);
+            updates::clean_old_exe();
         }
     }
     // Portable copies with their own data folder may run side by side.
@@ -262,6 +272,7 @@ fn main() {
     engine::start();
     shell::start();
     gesture::start();
+    scheduler::start();
     if has("--test-gesture-calibrate") {
         gesture::set_mode(gesture::MODE_CALIBRATE);
     }

@@ -7,7 +7,7 @@ work across your apps: copy from one app and save into another, run menu command
 inside an app, transform text with AI, or keep a searchable clipboard. Use it in
 **English or Türkçe**, on **Windows and Linux**.
 
-**[Download Makro+ 3.0.2 for Windows x64](https://github.com/yafermys/MakroPlus/releases/download/v3.0.2/MakroPlus-3.0.2-win-x64.zip)** · [Linux packages](https://github.com/yafermys/MakroPlus/releases/tag/v3.0.2) · [Release notes](https://github.com/yafermys/MakroPlus/releases/tag/v3.0.2)
+**[Download Makro+ 3.1.0 for Windows x64](https://github.com/yafermys/MakroPlus/releases/download/v3.1.0/MakroPlus-3.1.0-win-x64.zip)** · [Linux packages](https://github.com/yafermys/MakroPlus/releases/tag/v3.1.0) · [Release notes](https://github.com/yafermys/MakroPlus/releases/tag/v3.1.0)
 
 Windows 10/11 x64 · Linux x86_64 (.deb, .rpm, AppImage, .tar.gz) · Native Rust app, no .NET · GPL-3.0-only
 
@@ -32,7 +32,9 @@ Makro+ 2.x shortcuts are imported automatically on first start.
 | Go inside apps | Scan an app's menus, buttons and fields, then assign any of them to a key (Windows). |
 | Keep your clipboard | View, search, pin and edit copied items; copy them back, transform them with AI or turn them into a paste shortcut. |
 | Use AI | Plan shortcuts from a sentence, or add AI steps that translate, fix or summarise text when the shortcut runs. Bring your own GGUF model or API server. |
-| Trigger your way | Keys, two-key chords (Del+5), mouse buttons and wheel, or touchpad shapes. Switch a key's own function off without deleting it. |
+| Trigger your way | Keys, two-key chords (Del+5), mouse buttons and wheel, touchpad shapes, a time of day or an app starting. Switch a key's own function off without deleting it. |
+| Expand text | Type an abbreviation such as `;address` and get the full text, everywhere or in one app. |
+| Add logic | If / Else and Repeat steps, window halves and monitors, and a command palette to run any shortcut by name. |
 | See what's available | Hold Right Ctrl to show the shortcuts of the app in front; choose what the guide lists. |
 | Make it yours | 16 themes, your own themes, and an image, GIF or video background with an automatic matching theme. |
 
@@ -75,7 +77,7 @@ is Windows-only for now. Details: [release notes](docs/releases/3.0.0.md).
 - **Report a problem:** [open an issue](https://github.com/yafermys/MakroPlus/issues/new/choose)
   with your OS and app version. Keep API keys and private settings out of reports.
 - **Downloads** are unsigned; verify them with the matching `.sha256` file.
-- **Source:** [matching source ZIP](https://github.com/yafermys/MakroPlus/releases/download/v3.0.2/MakroPlus-3.0.2-source.zip),
+- **Source:** [matching source ZIP](https://github.com/yafermys/MakroPlus/releases/download/v3.1.0/MakroPlus-3.1.0-source.zip),
   [build and contribute](CONTRIBUTING.md), [changes](CHANGELOG.md),
   [security](SECURITY.md), [third-party licenses](THIRD_PARTY_NOTICES.md).
   Makro+ 3 lives in `rust/`; the 2.x C# app remains in `src/`.

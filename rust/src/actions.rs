@@ -25,10 +25,14 @@ pub fn submit(b: Binding, window: Hwnd) {
     std::thread::spawn(move || {
         crate::uia::com_init();
         let name = b.name.clone();
+        record_use(&b.id);
         let r = run_binding(&b, window);
         match r {
             Ok(msg) => log(&name, &msg),
-            Err(e) => log(&name, &format!("{} • {e}", t("ERROR", "HATA"))),
+            Err(e) => {
+                crate::diagnostics::record(&name, &e);
+                log(&name, &format!("{} • {e}", t("ERROR", "HATA")))
+            }
         }
     });
 }
@@ -55,7 +59,10 @@ pub fn run_now(b: Binding) {
         let name = b.name.clone();
         match run_binding(&b, window) {
             Ok(msg) => log(&name, &msg),
-            Err(e) => log(&name, &format!("{} • {e}", t("ERROR", "HATA"))),
+            Err(e) => {
+                crate::diagnostics::record(&name, &e);
+                log(&name, &format!("{} • {e}", t("ERROR", "HATA")))
+            }
         }
     });
 }
@@ -366,14 +373,81 @@ impl Ctx {
     }
 
     pub fn run_steps(&mut self, steps: &[ActionStep]) -> Result<(), String> {
-        for (i, step) in steps.iter().enumerate() {
+        let jump = crate::flow::match_blocks(steps)?;
+        // Rounds already run for each open Repeat, keyed by the Repeat's index.
+        let mut rounds: HashMap<usize, i32> = HashMap::new();
+        let mut i = 0;
+        while i < steps.len() {
             self.cancelled()?;
-            self.run_step(step).map_err(|e| ts(format!("Step {} ({}): {e}", i + 1, step.kind), format!("Adım {} ({}): {e}", i + 1, step.kind)))?;
+            let step = &steps[i];
+            let fail = |e: String| ts(format!("Step {} ({}): {e}", i + 1, step.kind), format!("Adım {} ({}): {e}", i + 1, step.kind));
+            match step.kind.as_str() {
+                "If" => {
+                    let holds = self.condition(step).map_err(fail)? != step.negate;
+                    // A false condition continues after Else, or after End if.
+                    i = if holds { i + 1 } else { jump[i].map(|j| j + 1).unwrap_or(i + 1) };
+                    continue;
+                }
+                // Reaching Else means the If branch ran: skip to after End if.
+                "Else" => {
+                    i = jump[i].map(|j| j + 1).unwrap_or(i + 1);
+                    continue;
+                }
+                "End if" => {
+                    i += 1;
+                    continue;
+                }
+                "Repeat" => {
+                    let count = step.count.clamp(0, crate::flow::MAX_REPEAT);
+                    if count == 0 {
+                        i = jump[i].map(|j| j + 1).unwrap_or(i + 1);
+                    } else {
+                        rounds.insert(i, 1);
+                        self.vars.insert("i".into(), "1".into());
+                        i += 1;
+                    }
+                    continue;
+                }
+                "End repeat" => {
+                    let start = jump[i].unwrap_or(i);
+                    let done = rounds.get(&start).copied().unwrap_or(1);
+                    if done < steps[start].count.clamp(0, crate::flow::MAX_REPEAT) {
+                        rounds.insert(start, done + 1);
+                        self.vars.insert("i".into(), (done + 1).to_string());
+                        i = start + 1;
+                    } else {
+                        rounds.remove(&start);
+                        i += 1;
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+            self.run_step(step).map_err(fail)?;
             if i + 1 < steps.len() && step.kind != "Wait" && self.interval > 0 {
                 self.sleep(self.interval)?;
             }
+            i += 1;
         }
         Ok(())
+    }
+
+    /// Evaluate an If step's condition (before `negate`).
+    fn condition(&self, s: &ActionStep) -> Result<bool, String> {
+        let text = self.expand(&s.text);
+        Ok(match s.path.as_deref().unwrap_or("") {
+            "window" => {
+                let needle = text.to_lowercase();
+                win::top_windows().into_iter().chain(std::iter::once(win::foreground())).any(|w| {
+                    (s.app().is_empty() || win::same_path(s.app(), &win::window_process_path(w))) && (needle.is_empty() || win::window_title(w).to_lowercase().contains(&needle))
+                })
+            }
+            "front" => win::same_path(s.app(), &win::window_process_path(win::foreground())),
+            "clipboard" => crate::clipboard::get_text().unwrap_or_default().to_lowercase().contains(&text.to_lowercase()),
+            "variable" => crate::flow::variable_matches(self.vars.get(s.var.as_deref().unwrap_or("").trim()).map(|v| v.as_str()), &text),
+            "file" => std::path::Path::new(&self.path(&s.text)).exists(),
+            other => return Err(format!("{} {other}", t("Unknown condition:", "Bilinmeyen koşul:"))),
+        })
     }
 
     fn run_step(&mut self, s: &ActionStep) -> Result<(), String> {
@@ -472,6 +546,7 @@ impl Ctx {
                     }
                     "topmost" => win::set_topmost(w, true),
                     "untopmost" | "normal" => win::set_topmost(w, false),
+                    how @ ("snap-left" | "snap-right" | "snap-top" | "snap-bottom" | "center" | "next-monitor") => crate::platform::place_window(w, how)?,
                     other => return Err(format!("{} {other}", t("Unknown window action:", "Bilinmeyen pencere eylemi:"))),
                 }
                 Ok(())
@@ -604,4 +679,54 @@ pub fn write_file(path: &str, text: &str, append: bool) -> Result<(), String> {
         data.push('\n');
     }
     f.write_all(data.as_bytes()).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod flow_tests {
+    use crate::model::ActionStep;
+
+    fn set(var: &str, text: &str) -> ActionStep {
+        ActionStep { var: Some(var.into()), text: text.into(), ..ActionStep::new("Set variable") }
+    }
+
+    #[test]
+    fn runs_conditions_and_loops() {
+        let _events = crate::test_events();
+        let repeat = ActionStep { count: 3, ..ActionStep::new("Repeat") };
+        let if_has = ActionStep { path: Some("variable".into()), var: Some("out".into()), text: "2-3".into(), ..ActionStep::new("If") };
+        let if_not = ActionStep { negate: true, ..if_has.clone() };
+        let steps = vec![
+            set("out", ""),
+            repeat,
+            set("out", "{out}{i}-"),
+            ActionStep::new("End repeat"),
+            if_has,
+            set("hit", "yes"),
+            ActionStep::new("Else"),
+            set("hit", "no"),
+            ActionStep::new("End if"),
+            if_not,
+            set("miss", "ran"),
+            ActionStep::new("End if"),
+        ];
+        let mut ctx = super::Ctx::new(0);
+        ctx.run_steps(&steps).unwrap();
+        assert_eq!(ctx.vars["out"], "1-2-3-");
+        assert_eq!(ctx.vars["hit"], "yes");
+        assert!(!ctx.vars.contains_key("miss"));
+    }
+}
+
+/// Count a run for the usage statistics (shortcuts and text expansions).
+pub fn record_use(id: &str) {
+    let now = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
+    let mut st = crate::app_state().lock();
+    if let Some(eid) = id.strip_prefix("expansion-") {
+        if let Some(e) = st.expansions.iter_mut().find(|e| e.id == eid) {
+            e.uses += 1;
+        }
+    } else if let Some(b) = st.bindings.iter_mut().find(|b| b.id == id) {
+        b.uses += 1;
+        b.last_used = now;
+    }
 }

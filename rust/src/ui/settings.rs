@@ -15,6 +15,8 @@ pub struct SettingsState {
     pub desktop_shortcut: bool,
     pub new_profile: String,
     pub msg: String,
+    /// Whether the elevated sign-in task exists (looked up once per visit).
+    pub admin_task: Option<bool>,
 }
 
 impl SettingsState {
@@ -467,11 +469,16 @@ pub fn settings(app: &mut App, ui: &mut egui::Ui, st: &mut State) {
                 ui.label(RichText::new(&s.message).color(if s.available.is_some() { c.accent } else { c.muted }));
             }
             if let Some(a) = s.available {
-                if accent_button(ui, &c, &ts(format!("Download {}", a.tag), format!("{} sürümünü indir", a.tag))).clicked() {
-                    let _ = crate::win::shell_open(&a.url, "", "");
-                }
+                ui.horizontal(|ui| {
+                    if crate::updates::can_install(&a) && ui.add_enabled(!s.checking, egui::Button::new(ts(format!("Install {} and restart", a.tag), format!("{} sürümünü kur ve yeniden başlat", a.tag)))).clicked() {
+                        crate::updates::install_async(a.clone());
+                    }
+                    if accent_button(ui, &c, &ts(format!("Download {}", a.tag), format!("{} sürümünü indir", a.tag))).clicked() {
+                        let _ = crate::win::shell_open(&a.url, "", "");
+                    }
+                });
             }
-            muted(ui, &c, t("Only the release page on GitHub is read. You decide when to download and install.", "Yalnızca GitHub'daki sürüm sayfası okunur. Ne zaman indirip kuracağınıza siz karar verirsiniz."));
+            muted(ui, &c, t("The release page on GitHub is read on start. An update is installed only when you choose it; the download is checked against its SHA-256 file first.", "GitHub'daki sürüm sayfası açılışta okunur. Güncelleme yalnızca siz seçince kurulur; indirilen dosya önce SHA-256 dosyasıyla doğrulanır."));
         });
         ui.add_space(10.0);
         // ---- Behaviour ----
@@ -486,6 +493,34 @@ pub fn settings(app: &mut App, ui: &mut egui::Ui, st: &mut State) {
                 }
                 st.start_with_windows = auto;
                 dirty = true;
+            }
+            #[cfg(windows)]
+            {
+                // Elevated start: shortcuts then also work in apps running as administrator.
+                let exists = *app.settings.admin_task.get_or_insert_with(crate::admin::task_exists);
+                let mut on = exists;
+                if ui.checkbox(&mut on, t("Start as administrator at sign-in (shortcuts also work in apps run as administrator)", "Oturum açılınca yönetici olarak başlat (kısayollar yönetici olarak çalışan uygulamalarda da çalışır)")).on_hover_text(t("Creates a Windows Task Scheduler task with the highest rights. Windows asks for permission once.", "En yüksek yetkiyle bir Görev Zamanlayıcı görevi oluşturur. Windows bir kez izin ister.")).changed() {
+                    match crate::admin::set_task(on) {
+                        Ok(()) => {
+                            app.settings.admin_task = Some(on);
+                            if on {
+                                st.start_with_windows = false;
+                                dirty = true;
+                            }
+                        }
+                        Err(e) => app.status = e,
+                    }
+                }
+                ui.horizontal(|ui| {
+                    if crate::admin::is_elevated() {
+                        muted(ui, &c, t("Makro+ is running as administrator.", "Makro+ yönetici olarak çalışıyor."));
+                    } else if ui.button(t("Restart as administrator now", "Şimdi yönetici olarak yeniden başlat")).clicked() {
+                        match crate::admin::restart_elevated() {
+                            Ok(()) => crate::send_ui(crate::UiEvent::Exit),
+                            Err(e) => app.status = e,
+                        }
+                    }
+                });
             }
             dirty |= ui.checkbox(&mut st.close_to_tray, t("Closing the window keeps Makro+ running in the tray", "Pencereyi kapatınca Makro+ tepside çalışmaya devam etsin")).changed();
             dirty |= ui.checkbox(&mut st.start_minimized, t("Start minimised to the tray", "Tepside küçültülmüş başlat")).changed();
@@ -631,6 +666,51 @@ pub fn settings(app: &mut App, ui: &mut egui::Ui, st: &mut State) {
                 if legacy.exists() && ui.button(t("Import again from Makro+ 2.x", "Makro+ 2.x'ten yeniden içe aktar")).clicked() {
                     app.settings.msg = import(st, &legacy);
                     dirty = true;
+                }
+            });
+            // Rolling backups of settings.json (newest first).
+            let backups = crate::storage::list_backups(&crate::storage::backups_dir());
+            if !backups.is_empty() {
+                ui.add_space(4.0);
+                egui::CollapsingHeader::new(ts(format!("Automatic backups ({})", backups.len()), format!("Otomatik yedekler ({})", backups.len()))).id_salt("backups").show(ui, |ui| {
+                    muted(ui, &c, &ts(format!("The last {} versions of the settings are kept, at most one every 10 minutes.", crate::storage::BACKUP_KEEP), format!("Ayarların son {} sürümü saklanır, en fazla 10 dakikada bir.", crate::storage::BACKUP_KEEP)));
+                    for path in backups.iter().rev() {
+                        ui.horizontal(|ui| {
+                            let when = std::fs::metadata(path).ok().and_then(|m| m.modified().ok()).map(|t| chrono::DateTime::<chrono::Local>::from(t).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
+                            ui.label(when);
+                            if ui.button(t("Restore", "Geri yükle")).clicked() {
+                                match crate::storage::parse(path) {
+                                    Ok(restored) => {
+                                        *st = restored;
+                                        app.settings.msg = t("Backup restored.", "Yedek geri yüklendi.").into();
+                                        dirty = true;
+                                    }
+                                    Err(e) => app.settings.msg = format!("{} {e}", t("Backup could not be read:", "Yedek okunamadı:")),
+                                }
+                            }
+                        });
+                    }
+                });
+            }
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(t("Open error log", "Hata günlüğünü aç")).clicked() {
+                    let p = crate::diagnostics::log_path();
+                    if p.exists() {
+                        let _ = crate::win::shell_open(&p.display().to_string(), "", "");
+                    } else {
+                        app.settings.msg = t("No errors have been logged.", "Kaydedilmiş hata yok.").into();
+                    }
+                }
+                if ui.button(t("Report a problem…", "Sorun bildir…")).on_hover_text(t("Copies a report without shortcut contents, history, clipboard or personal paths, then opens a new GitHub issue.", "Kısayol içeriği, geçmiş, pano ve kişisel yollar olmadan bir rapor kopyalar, ardından yeni bir GitHub sorunu açar.")).clicked() {
+                    let report = crate::diagnostics::report(st);
+                    match crate::clipboard::set_text(&report) {
+                        Ok(()) => {
+                            let _ = crate::win::shell_open(crate::diagnostics::ISSUES, "", "");
+                            app.settings.msg = t("Report copied. Paste it into the issue and add what you were doing.", "Rapor kopyalandı. Sorun kaydına yapıştırıp ne yaptığınızı ekleyin.").into();
+                        }
+                        Err(e) => app.settings.msg = e,
+                    }
                 }
             });
             if !app.settings.msg.is_empty() {

@@ -46,7 +46,7 @@ pub struct Loaded {
     pub notice: String,
 }
 
-fn parse(path: &Path) -> Result<State, String> {
+pub fn parse(path: &Path) -> Result<State, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     if bytes.len() > 64 * 1024 * 1024 {
         return Err("settings file exceeds 64 MB".into());
@@ -142,7 +142,7 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
 
 pub fn save(state: &State) -> Result<(), String> {
     let data = serialize(state)?;
-    write_atomic(&settings_path(), &data)
+    write_settings(&data)
 }
 
 /// Resolve a model path: relative paths are relative to the exe folder.
@@ -178,4 +178,76 @@ pub fn model_candidates() -> Vec<String> {
         }
     }
     out
+}
+
+/// Rolling copies of settings.json kept in `backups/`.
+pub const BACKUP_KEEP: usize = 10;
+/// At most one backup per this interval, so history-only saves do not flood the folder.
+const BACKUP_EVERY: std::time::Duration = std::time::Duration::from_secs(600);
+
+pub fn backups_dir() -> PathBuf {
+    data_dir().join("backups")
+}
+
+/// Write settings.json, first copying the previous version into `backups/`.
+pub fn write_settings(data: &[u8]) -> Result<(), String> {
+    let path = settings_path();
+    let _ = rotate_backup(&path, &backups_dir(), BACKUP_EVERY, BACKUP_KEEP);
+    write_atomic(&path, data)
+}
+
+/// Backups, oldest first. Names carry a timestamp, so name order is age order.
+pub fn list_backups(dir: &Path) -> Vec<PathBuf> {
+    let mut list: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|r| r.flatten().map(|e| e.path()).filter(|p| p.file_name().and_then(|n| n.to_str()).map(|n| n.starts_with("settings-") && n.ends_with(".json")).unwrap_or(false)).collect())
+        .unwrap_or_default();
+    list.sort();
+    list
+}
+
+/// Copy `src` into `dir` when the newest backup is older than `every`; keep the newest `keep`.
+pub fn rotate_backup(src: &Path, dir: &Path, every: std::time::Duration, keep: usize) -> Result<bool, String> {
+    if !src.exists() {
+        return Ok(false);
+    }
+    let recent = list_backups(dir).last().and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).map(|age| age < every).unwrap_or(false);
+    if recent {
+        return Ok(false);
+    }
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S%3f").to_string();
+    let mut target = dir.join(format!("settings-{stamp}.json"));
+    let mut n = 1;
+    while target.exists() {
+        target = dir.join(format!("settings-{stamp}-{n:02}.json"));
+        n += 1;
+    }
+    std::fs::copy(src, &target).map_err(|e| e.to_string())?;
+    let list = list_backups(dir);
+    for old in list.iter().take(list.len().saturating_sub(keep)) {
+        let _ = std::fs::remove_file(old);
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn keeps_the_newest_backups() {
+        let root = std::env::temp_dir().join(format!("makroplus-backup-test-{}", crate::win::uuid_v4()));
+        let src = root.join("settings.json");
+        let dir = root.join("backups");
+        std::fs::create_dir_all(&root).unwrap();
+        for i in 0..5 {
+            std::fs::write(&src, format!("{{\"N\":{i}}}")).unwrap();
+            assert!(super::rotate_backup(&src, &dir, std::time::Duration::ZERO, 3).unwrap());
+        }
+        let list = super::list_backups(&dir);
+        assert_eq!(list.len(), 3);
+        assert_eq!(std::fs::read_to_string(list.last().unwrap()).unwrap(), "{\"N\":4}");
+        assert_eq!(std::fs::read_to_string(&list[0]).unwrap(), "{\"N\":2}");
+        // A recent backup suppresses another one inside the interval.
+        assert!(!super::rotate_backup(&src, &dir, std::time::Duration::from_secs(3600), 3).unwrap());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

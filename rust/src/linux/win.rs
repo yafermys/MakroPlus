@@ -499,3 +499,31 @@ pub fn b64_decode(text: &str) -> Option<Vec<u8>> {
 }
 
 pub fn dark_title_bar(_w: Hwnd, _dark: bool) {}
+
+/// The character a key press types. Linux uses a US layout table for now.
+pub fn typed_char(vk: i32, shift: bool, _altgr: bool) -> Option<char> {
+    let c = match vk {
+        65..=90 => {
+            let c = (vk as u8 + 32) as char;
+            return Some(if shift { c.to_ascii_uppercase() } else { c });
+        }
+        48..=57 => {
+            const SHIFTED: &[u8; 10] = b")!@#$%^&*(";
+            return Some(if shift { SHIFTED[(vk - 48) as usize] as char } else { (vk as u8) as char });
+        }
+        32 => (' ', ' '),
+        186 => (';', ':'),
+        187 => ('=', '+'),
+        188 => (',', '<'),
+        189 => ('-', '_'),
+        190 => ('.', '>'),
+        191 => ('/', '?'),
+        192 => ('`', '~'),
+        219 => ('[', '{'),
+        220 => ('\', '|'),
+        221 => (']', '}'),
+        222 => ('\'', '"'),
+        _ => return None,
+    };
+    Some(if shift { c.1 } else { c.0 })
+}

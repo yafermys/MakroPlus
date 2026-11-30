@@ -73,6 +73,7 @@ pub struct Config {
     pub guide_extra: Vec<(String, Vec<(String, String)>)>,
     pub palette: crate::model::ThemePalette,
     pub all_bindings: Vec<Binding>,
+    pub expansions: Vec<crate::model::Expansion>,
 }
 
 pub const MODE_NORMAL: u8 = 0;
@@ -122,6 +123,7 @@ pub fn sync(state: &crate::model::State) {
     c.guide_show = state.guide_show.clone();
     // The guide can list shortcuts of every profile/app, so keep them all.
     c.all_bindings = state.bindings.iter().filter(|b| b.enabled).cloned().collect();
+    c.expansions = state.expansions.iter().filter(|e| e.enabled && crate::expansion::validate(e, &state.expansions).is_none()).cloned().collect();
     c.guide_extra = state
         .app_inventories
         .iter()
@@ -173,6 +175,7 @@ struct Hook {
     rec_window: Hwnd,
     rec_mouse_down: Option<(i32, i32, i32, Instant)>,
     own_path: String,
+    typed: crate::expansion::Typed,
 }
 
 impl Hook {
@@ -201,6 +204,7 @@ impl Hook {
             rec_window: 0,
             rec_mouse_down: None,
             own_path,
+            typed: Default::default(),
         }
     }
 }
@@ -314,6 +318,7 @@ impl Hook {
     }
 
     fn queue(&mut self, b: &Binding, w: Hwnd) {
+        self.typed.clear();
         if self.pending.is_none() {
             self.pending = Some((b.clone(), w, Instant::now() + Duration::from_secs(3)));
             self.ensure_timer();
@@ -361,6 +366,32 @@ impl Hook {
         }
         self.rec_last = Some(now);
         crate::send_ui(crate::UiEvent::Recorded(step));
+    }
+
+    /// Add the typed character and return an expansion whose abbreviation it completes.
+    fn track_typing(&mut self, key: i32, list: &[crate::model::Expansion]) -> Option<crate::model::Expansion> {
+        if key == 8 {
+            self.typed.backspace();
+            return None;
+        }
+        if keys::is_modifier(key) {
+            return None;
+        }
+        let mods = mods_of(&self.pressed);
+        let altgr = self.pressed.contains(&165);
+        if crate::expansion::breaks_typing(key) || (!altgr && mods & (keys::MOD_CTRL | keys::MOD_ALT | keys::MOD_WIN) != 0) {
+            self.typed.clear();
+            return None;
+        }
+        let c = win::typed_char(key, mods & keys::MOD_SHIFT != 0, altgr)?;
+        self.typed.push(c);
+        // Resolve the foreground app only when some abbreviation was completed.
+        if !self.typed.ends_with_any(list) {
+            return None;
+        }
+        let w = win::foreground();
+        let app = self.foreground_path(w);
+        self.typed.completed(list, &app).cloned()
     }
 
     fn emit_capture(&self, mods: i32, key: i32, prefix: i32) {
@@ -453,6 +484,15 @@ impl Hook {
                 self.record(s);
             }
             return false;
+        }
+        // Text expansion follows typing; the key itself still reaches the app.
+        if !up && !cfg.paused && !cfg.expansions.is_empty() {
+            if let Some(e) = self.track_typing(key, &cfg.expansions) {
+                drop(cfg);
+                self.typed.clear();
+                self.queue(&crate::expansion::binding(&e), win::foreground());
+                return false;
+            }
         }
         // Held prefix key events.
         if let Some(p) = &mut self.prefix {
@@ -792,6 +832,7 @@ mod tests {
             rec_window: 0,
             rec_mouse_down: None,
             own_path: String::new(),
+            typed: Default::default(),
         }
     }
 
@@ -909,4 +950,42 @@ pub fn start() {
             });
         })
         .expect("hook thread");
+}
+
+#[cfg(test)]
+mod expansion_tests {
+    use super::*;
+
+    #[test]
+    fn typing_an_abbreviation_queues_its_text() {
+        let _events = crate::test_events();
+        MODE.store(MODE_NORMAL, Ordering::SeqCst);
+        {
+            let mut c = config().write();
+            c.paused = false;
+            c.guide_enabled = false;
+            c.bindings.clear();
+            c.expansions = vec![crate::model::Expansion { abbreviation: "zxq".into(), text: "Merhaba".into(), ..Default::default() }];
+        }
+        let mut h = Hook::new(0, 0, String::new());
+        // Letters z, x, q are on the same keys in US and Turkish-Q layouts.
+        for key in [90, 88] {
+            assert!(!h.handle(key, false));
+            assert!(!h.handle(key, true));
+        }
+        assert!(h.pending.is_none());
+        assert!(!h.handle(81, false), "the last letter still reaches the app");
+        let (b, _, _) = h.pending.clone().expect("expansion queued");
+        assert_eq!(b.steps().len(), 4);
+        assert_eq!(b.steps()[3].text, "Merhaba");
+        h.handle(81, true);
+        // A caret key in between breaks the abbreviation.
+        h.pending = None;
+        for key in [90, 37, 88, 81] {
+            h.handle(key, false);
+            h.handle(key, true);
+        }
+        assert!(h.pending.is_none());
+        config().write().expansions.clear();
+    }
 }

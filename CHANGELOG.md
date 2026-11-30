@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.1.0 - 2026-11-30
+
+- Text expansion with per-app abbreviations.
+- If / Else / End if and Repeat steps; window steps for screen halves, centre and next monitor.
+- Time-of-day and application-start triggers.
+- Command palette, starter packs and per-shortcut usage counts.
+- One-click verified updates and optional elevated start on Windows.
+- Rolling settings backups, error log and a redacted problem report.
+- AI plans with risky steps need confirmation; clipboard history expiry.
+- Follow the system light/dark theme; AppImage update information.
+
 ## 3.0.2 - 2026-11-30
 
 - Linux AppImage: bundle libxkbcommon, libxkbcommon-x11 and the X11 input libraries that the window toolkit loads at runtime. The 3.0.1 AppImage exited on systems without them ("Library libxkbcommon-x11.so could not be loaded").

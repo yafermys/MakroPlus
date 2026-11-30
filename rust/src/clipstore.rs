@@ -106,6 +106,7 @@ impl Store {
             self.entries.insert(0, Entry { id: crate::win::uuid_v4(), time: now, source, ..entry });
         }
         self.trim(options.max_items);
+        self.expire(options.expire_days, chrono::Local::now().naive_local());
         self.dirty = options.persist;
         true
     }
@@ -122,3 +123,34 @@ impl Store {
     }
 }
 
+
+impl Store {
+    /// Remove unpinned entries older than `days` (0 keeps everything). Returns how many were removed.
+    pub fn expire(&mut self, days: u32, now: chrono::NaiveDateTime) -> usize {
+        if days == 0 {
+            return 0;
+        }
+        let limit = now - chrono::Duration::days(days as i64);
+        let before = self.entries.len();
+        self.entries.retain(|e| e.pinned || chrono::NaiveDateTime::parse_from_str(&e.time, "%Y-%m-%d %H:%M:%S").map(|t| t >= limit).unwrap_or(true));
+        let removed = before - self.entries.len();
+        if removed > 0 {
+            self.dirty = true;
+        }
+        removed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn expires_old_unpinned_entries() {
+        let entry = |time: &str, pinned: bool| super::Entry { kind: "text".into(), text: time.into(), time: time.into(), pinned, ..Default::default() };
+        let mut s = super::Store { entries: vec![entry("2026-11-29 10:00:00", false), entry("2026-11-01 10:00:00", false), entry("2026-10-01 10:00:00", true)], ignore_sequence: 0, dirty: false };
+        let now = chrono::NaiveDateTime::parse_from_str("2026-11-30 12:00:00", "%Y-%m-%d %H:%M:%S").unwrap();
+        assert_eq!(s.expire(0, now), 0);
+        assert_eq!(s.expire(7, now), 1);
+        assert_eq!(s.entries.len(), 2);
+        assert!(s.dirty);
+    }
+}

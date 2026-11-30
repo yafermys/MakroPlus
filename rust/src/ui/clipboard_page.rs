@@ -43,6 +43,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, st: &mut State) {
         ui.label(t("Keep", "Sakla"));
         changed_opts |= ui.add(egui::DragValue::new(&mut st.clipboard.max_items).range(20..=5000)).changed();
         ui.label(t("items", "öğe"));
+        ui.label(t("• delete after", "• şu kadar gün sonra sil"));
+        changed_opts |= ui.add(egui::DragValue::new(&mut st.clipboard.expire_days).range(0..=365).suffix(t(" days", " gün"))).on_hover_text(t("Unpinned items older than this are removed. 0 keeps them.", "Bundan eski sabitlenmemiş öğeler silinir. 0 saklar.")).changed();
         if ui.button(t("Clear unpinned", "Sabitlenmemişleri temizle")).clicked() {
             crate::shell::clip_store().lock().entries.retain(|e| e.pinned);
             crate::shell::save_clipboard_soon();
@@ -50,7 +52,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, st: &mut State) {
         }
     });
     if changed_opts {
-        crate::shell::clip_store().lock().trim(st.clipboard.max_items);
+        {
+            let mut store = crate::shell::clip_store().lock();
+            store.trim(st.clipboard.max_items);
+            store.expire(st.clipboard.expire_days, chrono::Local::now().naive_local());
+        }
         crate::shell::save_clipboard_soon();
         app.commit(st);
     }
