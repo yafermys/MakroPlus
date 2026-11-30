@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.0.2 - 2026-11-30
+
+- Linux AppImage: bundle libxkbcommon, libxkbcommon-x11 and the X11 input libraries that the window toolkit loads at runtime. The 3.0.1 AppImage exited on systems without them ("Library libxkbcommon-x11.so could not be loaded").
+
 ## 3.0.1 - 2026-11-26
 
 - Fix touchpad shapes on Windows: the UI toolkit took over raw pointer input, so detection never finished and shapes never triggered. Makro+ now keeps the registration.
